@@ -8,14 +8,15 @@ import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
-# ASTRA V5.2: public Binance Spot market data + paper trading only.
+# ASTRA V5.3: selective public Binance Spot market data + paper trading only.
 # No API keys, authenticated endpoints, or real orders.
 START_TL = float(os.getenv("START_TL", "10000"))
 USDTRY = float(os.getenv("USDTRY", "35"))  # Demo conversion assumption; update before testing.
-MAX_POS = 10
-ALLOC = 0.08
+MAX_POS = 6
+ALLOC = 0.06
+MIN_SCORE = 6
 FEE = 0.001
-MIN_VOL = 1_000_000
+MIN_VOL = 2_000_000
 MAX_SYMBOLS = 300
 WARMUP = 60
 DB_PATH = os.getenv("ASTRA_DB_PATH", "astra_paper.db")
@@ -83,15 +84,33 @@ def indicators(sym):
             "atr":sum(tr[-14:])/14,"vr":vol[-1]/(sum(vol[-21:-1])/20 or 1),
             "support":min(lo[-21:-1]),"resistance":max(hi[-21:-1])}
 
+STABLE_BASES = {"USDT","USDC","BUSD","FDUSD","TUSD","USDP","DAI","USDE","USD1","RLUSD","PYUSD","EUR"}
+LEVERAGED_SUFFIXES = ("UP", "DOWN", "BULL", "BEAR")
+BLOCKED_BASES = {"NVDAB", "MSTRB", "SPCXB", "SOXLB"}
+
+def eligible_symbol(symbol):
+    """Conservative spot-only filter; reject stablecoin, leveraged and tokenized-equity bases."""
+    if not symbol.endswith("USDT"):
+        return False
+    base = symbol[:-4]
+    if not base or base in STABLE_BASES or base in BLOCKED_BASES:
+        return False
+    if base.endswith(LEVERAGED_SUFFIXES):
+        return False
+    # Binance tokenized-equity symbols commonly use a trailing B (e.g. NVDAB).
+    if base.endswith("B"):
+        return False
+    return True
+
 def signal(x):
     score=0
     if x["ema5"]>x["ema20"]:score+=2
     if x["macd"]>x["macds"]:score+=2
-    if 50<=x["rsi"]<=68:score+=1
-    if x["adx"]>=18 and x["pdi"]>x["mdi"]:score+=1
+    if 52<=x["rsi"]<=66:score+=1
+    if x["adx"]>=20 and x["pdi"]>x["mdi"]:score+=1
     if x["vr"]>=1.2:score+=1
     if (x["resistance"]-x["price"])/x["price"]<.003:score-=1
-    return ("LONG" if score>=5 else None),score
+    return ("LONG" if score>=MIN_SCORE else None),score
 
 def pnl(p,price): return (price-p["entry"])*p["qty"]*USDTRY
 
@@ -112,7 +131,7 @@ def evaluate(sym,x):
             if price<=p["stop"]:close(p,price,"STOP_LOSS")
             elif price>=p["target"]:close(p,price,"TAKE_PROFIT")
     side,score=signal(x)
-    if not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
+    if not eligible_symbol(sym) or not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
     allocation=min(S["balance"]/(1+FEE),S["balance"]*ALLOC)
     if allocation<100:return
     qty=allocation/(USDTRY*price)
@@ -136,7 +155,7 @@ async def discover():
     ranked=[]
     for t in tickers:
         try:
-            if t["symbol"] in valid and float(t.get("quoteVolume",0))>=MIN_VOL:
+            if t["symbol"] in valid and eligible_symbol(t["symbol"]) and float(t.get("quoteVolume",0))>=MIN_VOL:
                 ranked.append((float(t["quoteVolume"]),t["symbol"]))
         except (ValueError,TypeError,KeyError):pass
     ranked.sort(reverse=True)
@@ -199,7 +218,7 @@ def snapshot():
 @asynccontextmanager
 async def lifespan(app):
     global session,tasks,symbols
-    load_state(); session=aiohttp.ClientSession(headers={"User-Agent":"ASTRA-TRADER-AI/5.2"})
+    load_state(); session=aiohttp.ClientSession(headers={"User-Agent":"ASTRA-TRADER-AI/5.3"})
     try:
         symbols=await discover(); S["spot_count"]=len(symbols); S["futures_count"]=0
         S["status"]="warming_up"
@@ -211,7 +230,7 @@ async def lifespan(app):
     if tasks:await asyncio.gather(*tasks,return_exceptions=True)
     await session.close()
 
-app=FastAPI(title="ASTRA TRADER AI V5.2",lifespan=lifespan)
+app=FastAPI(title="ASTRA TRADER AI V5.3",lifespan=lifespan)
 
 @app.get("/")
 async def home():return HTMLResponse(PAGE)
@@ -231,18 +250,18 @@ async def ws_api(ws:WebSocket):
 
 PAGE="""<!doctype html><html lang='tr'><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>ASTRA V5.2</title><style>
+<title>ASTRA V5.3</title><style>
 body{background:#0b1220;color:#eaf0fa;font:15px Arial;margin:0;padding:16px}
 section{background:#142139;padding:14px;border-radius:12px;margin:10px 0}
 small{color:#aab8cc}table{width:100%;font-size:13px;text-align:left}
 td{padding:7px;border-bottom:1px solid #334}.warn{color:#ffc66d}</style>
-<h2>ASTRA TRADER AI V5.2</h2><small>Canlı kripto spot veri • Yalnızca sanal işlem • Gerçek emir yok</small>
+<h2>ASTRA TRADER AI V5.3</h2><small>Canlı kripto spot veri • Seçici sinyal filtresi • Yalnızca sanal işlem • Gerçek emir yok</small>
 <section>Motor: <b id='status'>Bağlanıyor</b><p>Özsermaye: <b id='equity'>10.000 TL</b> |
 Açık pozisyon: <b id='count'>0 / 10</b></p>Gerçekleşen: <b id='realized'>0 TL</b></section>
 <section><b>Piyasa taraması</b><p id='markets'>Veri bekleniyor</p><p id='errors' class='warn'></p>
-<small>En az 1 milyon USDT günlük hacimli USDT spot pariteleri. Başlangıçta geçmiş 1 dakikalık mumlar yüklenir. Futures bu sürümde kapalıdır.</small></section>
-<section><b>Analiz</b><p>EMA 5/20 • RSI 14 • MACD • ADX yön göstergesi • Hacim • Destek/direnç • ATR stop-loss</p>
-<small>10.000 TL sanal sermaye • Pozisyon başına bakiye %8 • En fazla 10 pozisyon</small></section>
+<small>En az 2 milyon USDT günlük hacimli, filtrelenmiş USDT spot pariteleri. Stablecoin, kaldıraçlı ve tokenlaştırılmış hisse benzeri semboller dışlanır. Başlangıçta geçmiş 1 dakikalık mumlar yüklenir. Futures bu sürümde kapalıdır.</small></section>
+<section><b>Analiz</b><p>EMA 5/20 • RSI 14 (52–66) • MACD • DI/ADX filtresi • Hacim • Destek/direnç • ATR stop-loss • Sinyal eşiği 6/7</p>
+<small>10.000 TL sanal sermaye • Pozisyon başına bakiye %6 • En fazla 6 yeni/açık pozisyon</small></section>
 <section><b>Açık pozisyonlar</b><div style='overflow:auto'><table><tbody id='pos'><tr><td>Henüz pozisyon yok</td></tr></tbody></table></div></section>
 <section><b>Son işlemler</b><div style='overflow:auto'><table><tbody id='trades'><tr><td>Henüz işlem yok</td></tr></tbody></table></div></section>
 <section><small>Demo sürümüdür. USDTRY değeri varsayılandır ve güncel kur garantisi değildir.
@@ -259,4 +278,5 @@ pos.innerHTML=s.positions.length?s.positions.map(p=>`<tr><td>${p.symbol}</td><td
 trades.innerHTML=s.trades.length?s.trades.slice(0,15).map(t=>`<tr><td>${t.symbol} ${t.side}</td><td>${f(t.net_tl)} TL</td><td>${t.reason}</td></tr>`).join(''):'<tr><td>Henüz işlem yok</td></tr>';
 }catch(e){status.textContent='Sunucuya ulaşılamıyor'}}update();setInterval(update,5000);
 </script></html>"""
+
 
