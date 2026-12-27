@@ -20,6 +20,7 @@ MIN_VOL = 2_000_000
 MAX_SYMBOLS = 300
 WARMUP = 60
 DB_PATH = os.getenv("ASTRA_DB_PATH", "astra_paper.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 REST = "https://data-api.binance.vision"
 WS = "wss://data-stream.binance.vision/stream"
 
@@ -32,20 +33,38 @@ C = defaultdict(lambda: deque(maxlen=180))
 symbols, session, tasks = [], None, []
 
 
+class PgConnection:
+    """Tiny adapter so the existing parameterized SQL works with psycopg."""
+    def __init__(self, conn): self.conn = conn
+    def __enter__(self): self.conn.__enter__(); return self
+    def __exit__(self, *exc): return self.conn.__exit__(*exc)
+    def execute(self, sql, params=()):
+        return self.conn.execute(sql.replace("?", "%s"), params)
+
 def db():
+    if DATABASE_URL:
+        import psycopg
+        from psycopg.rows import dict_row
+        return PgConnection(psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10))
     c=sqlite3.connect(DB_PATH,timeout=20); c.row_factory=sqlite3.Row; return c
+
+def ensure_schema(c):
+    if DATABASE_URL:
+        c.execute("CREATE TABLE IF NOT EXISTS portfolio (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS trades (id BIGSERIAL PRIMARY KEY, data TEXT NOT NULL)")
+    else:
+        c.execute("CREATE TABLE IF NOT EXISTS portfolio (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)")
 
 def persist():
     payload={"balance":S["balance"],"realized":S["realized"],"positions":S["positions"]}
     with db() as c:
-        c.execute("CREATE TABLE IF NOT EXISTS portfolio (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
-        c.execute("CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)")
+        ensure_schema(c)
         c.execute("INSERT INTO portfolio(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",(json.dumps(payload),))
 
 def load_state():
     with db() as c:
-        c.execute("CREATE TABLE IF NOT EXISTS portfolio (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
-        c.execute("CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)")
+        ensure_schema(c)
         row=c.execute("SELECT data FROM portfolio WHERE id=1").fetchone()
         if row:
             p=json.loads(row["data"]); S["balance"]=p.get("balance",START_TL)
@@ -53,7 +72,9 @@ def load_state():
         S["trades"]=[json.loads(r["data"]) for r in c.execute("SELECT data FROM trades ORDER BY id DESC LIMIT 100")]
 
 def record_trade(t):
-    with db() as c: c.execute("INSERT INTO trades(data) VALUES(?)",(json.dumps(t),))
+    with db() as c:
+        ensure_schema(c)
+        c.execute("INSERT INTO trades(data) VALUES(?)",(json.dumps(t),))
     S["trades"].insert(0,t); S["trades"]=S["trades"][:100]
 
 def ema(a,n):
@@ -213,6 +234,7 @@ def snapshot():
         up+=pnl(p,px); invested+=p["allocation"]
     z["open_count"]=len(S["positions"]); z["unrealized"]=round(up,2)
     z["equity"]=round(S["balance"]+invested+up,2); z["usdtry_assumption"]=USDTRY
+    z["storage"]="postgresql" if DATABASE_URL else "sqlite_local_not_persistent_on_render_free"
     return z
 
 @asynccontextmanager
@@ -230,7 +252,7 @@ async def lifespan(app):
     if tasks:await asyncio.gather(*tasks,return_exceptions=True)
     await session.close()
 
-app=FastAPI(title="ASTRA TRADER AI V5.3",lifespan=lifespan)
+app=FastAPI(title="ASTRA TRADER AI V5.3.1 PostgreSQL",lifespan=lifespan)
 
 @app.get("/")
 async def home():return HTMLResponse(PAGE)
@@ -265,7 +287,7 @@ Açık pozisyon: <b id='count'>0 / 10</b></p>Gerçekleşen: <b id='realized'>0 T
 <section><b>Açık pozisyonlar</b><div style='overflow:auto'><table><tbody id='pos'><tr><td>Henüz pozisyon yok</td></tr></tbody></table></div></section>
 <section><b>Son işlemler</b><div style='overflow:auto'><table><tbody id='trades'><tr><td>Henüz işlem yok</td></tr></tbody></table></div></section>
 <section><small>Demo sürümüdür. USDTRY değeri varsayılandır ve güncel kur garantisi değildir.
-SQLite dosyasının dağıtımlar arasında korunması için Render Persistent Disk gerekir.
+Portföy ve işlem geçmişi DATABASE_URL ile PostgreSQL üzerinde saklanır.
 Strateji kârlılığı garanti etmez.</small></section>
 <script>
 const f=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:2});
@@ -278,5 +300,6 @@ pos.innerHTML=s.positions.length?s.positions.map(p=>`<tr><td>${p.symbol}</td><td
 trades.innerHTML=s.trades.length?s.trades.slice(0,15).map(t=>`<tr><td>${t.symbol} ${t.side}</td><td>${f(t.net_tl)} TL</td><td>${t.reason}</td></tr>`).join(''):'<tr><td>Henüz işlem yok</td></tr>';
 }catch(e){status.textContent='Sunucuya ulaşılamıyor'}}update();setInterval(update,5000);
 </script></html>"""
+
 
 
