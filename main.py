@@ -298,7 +298,7 @@ def snapshot():
 @asynccontextmanager
 async def lifespan(app):
     global session,tasks,symbols
-    load_state(); session=aiohttp.ClientSession(headers={"User-Agent":"ASTRA-TRADER-AI/5.3"})
+    load_state(); save_equity_snapshot(); session=aiohttp.ClientSession(headers={"User-Agent":"ASTRA-TRADER-AI/5.4"})
     try:
         symbols=await discover(); S["spot_count"]=len(symbols); S["futures_count"]=0
         S["status"]="warming_up"
@@ -310,7 +310,7 @@ async def lifespan(app):
     if tasks:await asyncio.gather(*tasks,return_exceptions=True)
     await session.close()
 
-app=FastAPI(title="ASTRA TRADER AI V5.3.1 PostgreSQL",lifespan=lifespan)
+app=FastAPI(title="ASTRA TRADER AI V5.4 Performance",lifespan=lifespan)
 
 @app.get("/")
 async def home():return HTMLResponse(PAGE)
@@ -342,19 +342,19 @@ Açık pozisyon: <b id='count'>0 / 10</b></p>Gerçekleşen: <b id='realized'>0 T
 <small>En az 2 milyon USDT günlük hacimli, filtrelenmiş USDT spot pariteleri. Stablecoin, kaldıraçlı ve tokenlaştırılmış hisse benzeri semboller dışlanır. Başlangıçta geçmiş 1 dakikalık mumlar yüklenir. Futures bu sürümde kapalıdır.</small></section>
 <section><b>Analiz</b><p>EMA 5/20 • RSI 14 (52–66) • MACD • DI/ADX filtresi • Hacim • Destek/direnç • ATR stop-loss • Sinyal eşiği 6/7</p>
 <small>10.000 TL sanal sermaye • Pozisyon başına bakiye %6 • En fazla 6 yeni/açık pozisyon</small></section>
-<section><b>Açık pozisyonlar</b><div style='overflow:auto'><table><tbody id='pos'><tr><td>Henüz pozisyon yok</td></tr></tbody></table></div></section>
+<section><b>Performans özeti</b><p id='perf'>İstatistikler yükleniyor</p><small>Günlük: son 24 saat • Haftalık: son 7 gün • Maksimum düşüş, V5.4 kayıtları başladığından itibaren ölçülür.</small></section>\n<section><b>Açık pozisyonlar</b><div style='overflow:auto'><table><tbody id='pos'><tr><td>Henüz pozisyon yok</td></tr></tbody></table></div></section>
 <section><b>Son işlemler</b><div style='overflow:auto'><table><tbody id='trades'><tr><td>Henüz işlem yok</td></tr></tbody></table></div></section>
 <section><small>Demo sürümüdür. USDTRY değeri varsayılandır ve güncel kur garantisi değildir.
 Portföy ve işlem geçmişi DATABASE_URL ile PostgreSQL üzerinde saklanır.
 Strateji kârlılığı garanti etmez.</small></section>
 <script>
-const f=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:2});
+const f=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:2});\nconst fp=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:8});\nconst showPerf=p=>{if(!p||p.error){perf.textContent='Performans verisi alınamadı';return}const line=(n,v)=>n+': '+f(v.net_pnl_tl)+' TL • '+v.trade_count+' işlem • '+f(v.win_rate_pct)+'% başarı • '+f(v.total_fees_tl)+' TL komisyon';perf.textContent=[line('Son 24 saat',p.daily),line('Son 7 gün',p.weekly),line('Toplam',p.total),'Ort. kazanç: '+f(p.total.average_win_tl)+' TL • Ort. kayıp: '+f(p.total.average_loss_tl)+' TL • Maks. düşüş: '+f(p.max_drawdown_pct)+'%','Stop-loss: '+p.total.stop_loss_count+' • Take-profit: '+p.total.take_profit_count].join(' | ')};
 async function update(){try{let s=await(await fetch('/api/state')).json();
 status.textContent=s.status;equity.textContent=f(s.equity)+' TL';count.textContent=s.open_count+' / '+s.max_positions;
-realized.textContent=f(s.realized)+' TL';markets.textContent='Spot '+s.spot_count+
+realized.textContent=f(s.realized)+' TL';showPerf(s.performance);markets.textContent='Spot '+s.spot_count+
 ' • Futures '+s.futures_count+' • Isınan sembol: '+s.warmup.spot+' / '+s.spot_count;
 errors.textContent=Object.entries(s.market_errors||{}).map(([k,v])=>k+': '+v).join(' | ');
-pos.innerHTML=s.positions.length?s.positions.map(p=>`<tr><td>${p.symbol}</td><td>${p.side}</td><td>${f(p.entry)}</td><td>SL ${f(p.stop)}</td><td>TP ${f(p.target)}</td></tr>`).join(''):'<tr><td>Henüz pozisyon yok</td></tr>';
+pos.innerHTML=s.positions.length?s.positions.map(p=>`<tr><td>${p.symbol}</td><td>${p.side}</td><td>${fp(p.entry)}</td><td>SL ${fp(p.stop)}</td><td>TP ${fp(p.target)}</td></tr>`).join(''):'<tr><td>Henüz pozisyon yok</td></tr>';
 trades.innerHTML=s.trades.length?s.trades.slice(0,15).map(t=>`<tr><td>${t.symbol} ${t.side}</td><td>${f(t.net_tl)} TL</td><td>${t.reason}</td></tr>`).join(''):'<tr><td>Henüz işlem yok</td></tr>';
 }catch(e){status.textContent='Sunucuya ulaşılamıyor'}}update();setInterval(update,5000);
 </script></html>"""
