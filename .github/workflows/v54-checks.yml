@@ -1,0 +1,60 @@
+name: ASTRA V5.4 checks
+
+on:
+  push:
+    branches:
+      - astra-v5.4-performance
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile
+        run: python -m py_compile main.py
+      - name: Database and performance smoke test
+        env:
+          ASTRA_DB_PATH: /tmp/astra-v54-test.db
+          START_TL: "10000"
+        run: |
+          python - <<'PY'
+          import time
+          import main as app
+
+          app.ensure_schema(app.db())
+          app.S["balance"] = 9876.5
+          app.S["realized"] = 12.5
+          app.S["positions"] = []
+          app.persist()
+          app.S["balance"] = 0
+          app.S["realized"] = 0
+          app.load_state()
+          assert app.S["balance"] == 9876.5
+          assert app.S["realized"] == 12.5
+
+          now = time.time()
+          app.record_trade({
+              "symbol": "TESTUSDT", "net_tl": 25.0, "fees_tl": 1.0,
+              "reason": "TAKE_PROFIT", "created": now
+          })
+          app.record_trade({
+              "symbol": "TEST2USDT", "net_tl": -10.0, "fees_tl": 1.0,
+              "reason": "STOP_LOSS", "created": now
+          })
+          app.save_equity_snapshot()
+          stats = app.performance_stats()
+          assert stats["total"]["trade_count"] == 2, stats
+          assert stats["total"]["net_pnl_tl"] == 15.0, stats
+          assert stats["total"]["win_rate_pct"] == 50.0, stats
+          assert stats["total"]["total_fees_tl"] == 2.0, stats
+          assert stats["total"]["stop_loss_count"] == 1, stats
+          assert stats["total"]["take_profit_count"] == 1, stats
+          assert stats["history_points"] >= 1, stats
+          print("V5.4 smoke tests passed:", stats)
+          PY
