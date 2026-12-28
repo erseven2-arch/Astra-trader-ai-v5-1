@@ -8,7 +8,7 @@ import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
-# ASTRA V5.3: selective public Binance Spot market data + paper trading only.
+# ASTRA V5.4: performance analytics + public Binance Spot data + paper trading only.
 # No API keys, authenticated endpoints, or real orders.
 START_TL = float(os.getenv("START_TL", "10000"))
 USDTRY = float(os.getenv("USDTRY", "35"))  # Demo conversion assumption; update before testing.
@@ -52,9 +52,11 @@ def ensure_schema(c):
     if DATABASE_URL:
         c.execute("CREATE TABLE IF NOT EXISTS portfolio (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS trades (id BIGSERIAL PRIMARY KEY, data TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS equity_snapshots (id BIGSERIAL PRIMARY KEY, equity DOUBLE PRECISION NOT NULL, created DOUBLE PRECISION NOT NULL)")
     else:
         c.execute("CREATE TABLE IF NOT EXISTS portfolio (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS equity_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, equity REAL NOT NULL, created REAL NOT NULL)")
 
 def persist():
     payload={"balance":S["balance"],"realized":S["realized"],"positions":S["positions"]}
@@ -142,7 +144,7 @@ def close(p,price,reason):
     S["balance"]+=p["allocation"]+gross-fee; S["realized"]+=net
     S["positions"].remove(p)
     t={"market":"spot","symbol":p["symbol"],"side":"LONG","entry":p["entry"],
-       "exit":price,"net_tl":round(net,2),"reason":reason,"created":time.time()}
+       "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":time.time()}
     record_trade(t); persist()
 
 def evaluate(sym,x):
@@ -226,6 +228,59 @@ async def worker():
     S["status"]="running" if S["warmup"]["spot"] else "warming_up"
     await asyncio.gather(*(stream(c) for c in chunks))
 
+def snapshot_equity_value():
+    unrealized=0.0
+    invested=0.0
+    for p in S["positions"]:
+        px=S["prices"].get("spot:"+p["symbol"],p["entry"])
+        unrealized+=pnl(p,px)
+        invested+=p["allocation"]
+    return round(S["balance"]+invested+unrealized,2)
+
+def save_equity_snapshot():
+    with db() as c:
+        ensure_schema(c)
+        c.execute("INSERT INTO equity_snapshots(equity,created) VALUES(?,?)",(snapshot_equity_value(),time.time()))
+
+async def equity_history_worker():
+    while True:
+        try:
+            save_equity_snapshot()
+        except Exception as e:
+            S["market_errors"]["performance_storage"]=str(e)[:180]
+        await asyncio.sleep(60)
+
+def performance_stats():
+    now=time.time()
+    with db() as c:
+        ensure_schema(c)
+        rows=c.execute("SELECT data FROM trades ORDER BY id ASC").fetchall()
+        points=c.execute("SELECT equity,created FROM equity_snapshots ORDER BY id ASC").fetchall()
+    trades=[json.loads(row["data"]) for row in rows]
+    def summary(items):
+        wins=[float(t.get("net_tl",0)) for t in items if float(t.get("net_tl",0))>0]
+        losses=[float(t.get("net_tl",0)) for t in items if float(t.get("net_tl",0))<0]
+        return {"net_pnl_tl":round(sum(float(t.get("net_tl",0)) for t in items),2),
+                "trade_count":len(items),
+                "win_rate_pct":round(100*len(wins)/len(items),2) if items else 0,
+                "average_win_tl":round(sum(wins)/len(wins),2) if wins else 0,
+                "average_loss_tl":round(sum(losses)/len(losses),2) if losses else 0,
+                "total_fees_tl":round(sum(float(t.get("fees_tl",0)) for t in items),2),
+                "stop_loss_count":sum(t.get("reason")=="STOP_LOSS" for t in items),
+                "take_profit_count":sum(t.get("reason")=="TAKE_PROFIT" for t in items)}
+    equity=[float(p["equity"]) for p in points] or [START_TL]
+    peak=equity[0]
+    drawdown=0.0
+    for value in equity:
+        peak=max(peak,value)
+        if peak>0:
+            drawdown=max(drawdown,(peak-value)/peak*100)
+    return {"daily":summary([t for t in trades if float(t.get("created",0))>=now-86400]),
+            "weekly":summary([t for t in trades if float(t.get("created",0))>=now-604800]),
+            "total":summary(trades),"max_drawdown_pct":round(drawdown,2),
+            "history_points":len(points),
+            "fee_note":"Eski işlemlerde komisyon alanı bulunmayabilir."}
+
 def snapshot():
     z=dict(S); z["positions"]=[dict(p) for p in S["positions"]]
     up=0; invested=0
@@ -235,6 +290,9 @@ def snapshot():
     z["open_count"]=len(S["positions"]); z["unrealized"]=round(up,2)
     z["equity"]=round(S["balance"]+invested+up,2); z["usdtry_assumption"]=USDTRY
     z["storage"]="postgresql" if DATABASE_URL else "sqlite_local_not_persistent_on_render_free"
+    try: z["performance"]=performance_stats()
+    except Exception as e: z["performance"]={"error":str(e)[:180]}
+    z["max_positions"]=MAX_POS
     return z
 
 @asynccontextmanager
@@ -244,7 +302,7 @@ async def lifespan(app):
     try:
         symbols=await discover(); S["spot_count"]=len(symbols); S["futures_count"]=0
         S["status"]="warming_up"
-        if symbols:tasks=[asyncio.create_task(worker())]
+        if symbols:tasks=[asyncio.create_task(worker()),asyncio.create_task(equity_history_worker())]
         else:raise RuntimeError("USDT spot paritesi bulunamadı")
     except Exception as e:S["market_errors"]["spot"]=str(e)[:220]; S["status"]="partial"
     yield
@@ -272,12 +330,12 @@ async def ws_api(ws:WebSocket):
 
 PAGE="""<!doctype html><html lang='tr'><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>ASTRA V5.3</title><style>
+<title>ASTRA V5.4 Performance</title><style>
 body{background:#0b1220;color:#eaf0fa;font:15px Arial;margin:0;padding:16px}
 section{background:#142139;padding:14px;border-radius:12px;margin:10px 0}
 small{color:#aab8cc}table{width:100%;font-size:13px;text-align:left}
 td{padding:7px;border-bottom:1px solid #334}.warn{color:#ffc66d}</style>
-<h2>ASTRA TRADER AI V5.3</h2><small>Canlı kripto spot veri • Seçici sinyal filtresi • Yalnızca sanal işlem • Gerçek emir yok</small>
+<h2>ASTRA TRADER AI V5.4 Performance</h2><small>Canlı kripto spot veri • Seçici sinyal filtresi • Yalnızca sanal işlem • Gerçek emir yok</small>
 <section>Motor: <b id='status'>Bağlanıyor</b><p>Özsermaye: <b id='equity'>10.000 TL</b> |
 Açık pozisyon: <b id='count'>0 / 10</b></p>Gerçekleşen: <b id='realized'>0 TL</b></section>
 <section><b>Piyasa taraması</b><p id='markets'>Veri bekleniyor</p><p id='errors' class='warn'></p>
@@ -292,7 +350,7 @@ Strateji kârlılığı garanti etmez.</small></section>
 <script>
 const f=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:2});
 async function update(){try{let s=await(await fetch('/api/state')).json();
-status.textContent=s.status;equity.textContent=f(s.equity)+' TL';count.textContent=s.open_count+' / 10';
+status.textContent=s.status;equity.textContent=f(s.equity)+' TL';count.textContent=s.open_count+' / '+s.max_positions;
 realized.textContent=f(s.realized)+' TL';markets.textContent='Spot '+s.spot_count+
 ' • Futures '+s.futures_count+' • Isınan sembol: '+s.warmup.spot+' / '+s.spot_count;
 errors.textContent=Object.entries(s.market_errors||{}).map(([k,v])=>k+': '+v).join(' | ');
