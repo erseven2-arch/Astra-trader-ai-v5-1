@@ -28,7 +28,7 @@ S = {"status":"starting","balance":START_TL,"realized":0.0,"prices":{},
      "positions":[],"trades":[],"signals":[],"spot_count":0,"futures_count":0,
      "market_errors":{},"warmup":{"spot":0,"futures":0},"max_positions":MAX_POS,
      "updated":time.time(),"note":"Paper trading only. No real orders.",
-     "mode":"crypto_spot_paper"}
+     "mode":"crypto_spot_paper","exit_guard":{}}
 C = defaultdict(lambda: deque(maxlen=180))
 symbols, session, tasks = [], None, []
 
@@ -147,22 +147,27 @@ def close(p,price,reason):
        "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":time.time()}
     record_trade(t); persist()
 
-def manage_exit(sym,price):
+def manage_exit(sym,price,candle_id=None):
     """Close a triggered paper position once and report whether an exit occurred."""
     for p in list(S["positions"]):
         if p["symbol"]==sym:
             if price<=p["stop"]:
                 close(p,price,"STOP_LOSS")
+                if candle_id is not None:S["exit_guard"][sym]=candle_id
                 return True
             if price>=p["target"]:
                 close(p,price,"TAKE_PROFIT")
+                if candle_id is not None:S["exit_guard"][sym]=candle_id
                 return True
     return False
 
-def evaluate(sym,x):
+def evaluate(sym,x,candle_id=None):
     price=x["price"]; S["prices"]["spot:"+sym]=price
     # Do not open a fresh position on the same evaluation that closes one.
-    if manage_exit(sym,price):
+    if manage_exit(sym,price,candle_id):
+        return
+    # If an intrabar stop/target fired, block re-entry until the next candle.
+    if candle_id is not None and S["exit_guard"].get(sym)==candle_id:
         return
     side,score=signal(x)
     if not eligible_symbol(sym) or not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
@@ -221,12 +226,12 @@ async def stream(chunk):
                     k=json.loads(raw).get("data",{}).get("k")
                     if not k:continue
                     sym=k["s"]; price=float(k["c"]); S["prices"]["spot:"+sym]=price
-                    exited=manage_exit(sym,price)
+                    exited=manage_exit(sym,price,k.get("t"))
                     if k.get("x"):
                         C[sym].append({"o":float(k["o"]),"h":float(k["h"]),"l":float(k["l"]),"c":price,"v":float(k["v"])})
                         S["warmup"]["spot"]=sum(len(C[s])>=WARMUP for s in symbols)
                         x=indicators(sym)
-                        if x and not exited:evaluate(sym,x)
+                        if x and not exited:evaluate(sym,x,k.get("t"))
                     S["updated"]=time.time()
         except asyncio.CancelledError:raise
         except Exception as e:
