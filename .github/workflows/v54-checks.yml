@@ -5,6 +5,9 @@ on:
     branches:
       - astra-v5.4-performance
       - astra-v5.4-warmup-price-fix
+  pull_request:
+    branches:
+      - astra-v5.4-performance
   workflow_dispatch:
 
 jobs:
