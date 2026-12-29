@@ -150,3 +150,40 @@ jobs:
 
           asyncio.run(run())
           PY
+
+      - name: Stop-loss closes once without immediate re-entry
+        env:
+          ASTRA_DB_PATH: /tmp/astra-v54-stop-test.db
+          START_TL: "10000"
+        run: |
+          python - <<'PY'
+          import main as app
+
+          app.S["balance"] = 10000 - 600 - 0.6
+          app.S["realized"] = 0.0
+          app.S["positions"] = [{
+              "market": "spot", "symbol": "TESTUSDT", "side": "LONG",
+              "entry": 100.0, "qty": 1.0, "allocation": 600.0,
+              "entry_fee": 0.6, "stop": 99.0, "target": 103.0, "score": 6
+          }]
+          app.S["trades"] = []
+          app.signal = lambda values: ("LONG", 6)
+
+          # Even if the strategy still emits LONG, a stop exit must not
+          # reopen the same symbol during this evaluation.
+          app.evaluate("TESTUSDT", {
+              "price": 98.0, "atr": 1.0, "ema5": 2, "ema20": 1,
+              "macd": 2, "macds": 1, "rsi": 60, "adx": 25,
+              "pdi": 30, "mdi": 10, "vr": 2, "support": 90,
+              "resistance": 110
+          })
+
+          assert app.S["positions"] == [], app.S["positions"]
+          assert len(app.S["trades"]) == 1, app.S["trades"]
+          trade = app.S["trades"][0]
+          assert trade["reason"] == "STOP_LOSS", trade
+          assert trade["net_tl"] == -71.2, trade
+          assert round(app.S["realized"], 2) == -71.2, app.S["realized"]
+          assert round(app.S["balance"], 2) == 9928.8, app.S["balance"]
+          print("Stop-loss test passed:", trade)
+          PY
