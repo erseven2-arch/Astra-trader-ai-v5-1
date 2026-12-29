@@ -5,6 +5,7 @@ on:
     branches:
       - astra-v5.4-performance
       - astra-v5.4-warmup-price-fix
+      - astra-v5.4-websocket-smoke-tests
   pull_request:
     branches:
       - astra-v5.4-performance
@@ -83,6 +84,69 @@ jobs:
               assert app.S["prices"]["spot:TESTUSDT"] == 100.5, app.S["prices"]
               assert len(app.C["TESTUSDT"]) == 1
               print("Warmup price test passed:", app.S["prices"]["spot:TESTUSDT"])
+
+          asyncio.run(run())
+          PY
+
+      - name: Live WebSocket candle updates spot price and indicators
+        env:
+          ASTRA_DB_PATH: /tmp/astra-v54-websocket-test.db
+        run: |
+          python - <<'PY'
+          import asyncio
+          import json
+          import main as app
+
+          class FakeWebSocket:
+              def __init__(self):
+                  self.sent = False
+
+              def __aiter__(self):
+                  return self
+
+              async def __anext__(self):
+                  if not self.sent:
+                      self.sent = True
+                      return json.dumps({"data": {"k": {
+                          "s": "TESTUSDT", "c": "101.25", "o": "100.0",
+                          "h": "102.0", "l": "99.5", "v": "42.0", "x": True
+                      }}})
+                  await asyncio.Event().wait()
+
+          class FakeConnection:
+              async def __aenter__(self):
+                  return FakeWebSocket()
+
+              async def __aexit__(self, exc_type, exc, tb):
+                  return False
+
+          async def run():
+              symbol = "TESTUSDT"
+              app.C[symbol].clear()
+              app.S["prices"] = {}
+              app.S["market_errors"] = {}
+              app.symbols = [symbol]
+              app.indicators = lambda sym: {"test": True}
+              evaluated = []
+              app.evaluate = lambda sym, values: evaluated.append((sym, values))
+              app.websockets.connect = lambda *args, **kwargs: FakeConnection()
+
+              task = asyncio.create_task(app.stream([symbol]))
+              try:
+                  for _ in range(100):
+                      if app.S["prices"].get("spot:" + symbol) == 101.25:
+                          break
+                      await asyncio.sleep(0.01)
+                  assert app.S["prices"].get("spot:" + symbol) == 101.25, app.S["prices"]
+                  assert len(app.C[symbol]) == 1, app.C[symbol]
+                  assert evaluated == [(symbol, {"test": True})], evaluated
+                  print("WebSocket smoke test passed: price, closed candle, indicator evaluation")
+              finally:
+                  task.cancel()
+                  try:
+                      await task
+                  except asyncio.CancelledError:
+                      pass
 
           asyncio.run(run())
           PY
