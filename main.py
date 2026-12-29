@@ -147,12 +147,23 @@ def close(p,price,reason):
        "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":time.time()}
     record_trade(t); persist()
 
-def evaluate(sym,x):
-    price=x["price"]; S["prices"]["spot:"+sym]=price
+def manage_exit(sym,price):
+    """Close a triggered paper position once and report whether an exit occurred."""
     for p in list(S["positions"]):
         if p["symbol"]==sym:
-            if price<=p["stop"]:close(p,price,"STOP_LOSS")
-            elif price>=p["target"]:close(p,price,"TAKE_PROFIT")
+            if price<=p["stop"]:
+                close(p,price,"STOP_LOSS")
+                return True
+            if price>=p["target"]:
+                close(p,price,"TAKE_PROFIT")
+                return True
+    return False
+
+def evaluate(sym,x):
+    price=x["price"]; S["prices"]["spot:"+sym]=price
+    # Do not open a fresh position on the same evaluation that closes one.
+    if manage_exit(sym,price):
+        return
     side,score=signal(x)
     if not eligible_symbol(sym) or not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
     allocation=min(S["balance"]/(1+FEE),S["balance"]*ALLOC)
@@ -210,15 +221,12 @@ async def stream(chunk):
                     k=json.loads(raw).get("data",{}).get("k")
                     if not k:continue
                     sym=k["s"]; price=float(k["c"]); S["prices"]["spot:"+sym]=price
-                    for p in list(S["positions"]):
-                        if p["symbol"]==sym:
-                            if price<=p["stop"]:close(p,price,"STOP_LOSS")
-                            elif price>=p["target"]:close(p,price,"TAKE_PROFIT")
+                    exited=manage_exit(sym,price)
                     if k.get("x"):
                         C[sym].append({"o":float(k["o"]),"h":float(k["h"]),"l":float(k["l"]),"c":price,"v":float(k["v"])})
                         S["warmup"]["spot"]=sum(len(C[s])>=WARMUP for s in symbols)
                         x=indicators(sym)
-                        if x:evaluate(sym,x)
+                        if x and not exited:evaluate(sym,x)
                     S["updated"]=time.time()
         except asyncio.CancelledError:raise
         except Exception as e:
