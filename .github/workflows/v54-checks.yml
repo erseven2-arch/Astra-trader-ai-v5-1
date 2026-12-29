@@ -188,3 +188,39 @@ jobs:
           assert round(app.S["balance"], 2) == 9928.8, app.S["balance"]
           print("Stop-loss test passed:", trade)
           PY
+      - name: Intrabar exit blocks re-entry until the next candle
+        env:
+          ASTRA_DB_PATH: /tmp/astra-v54-candle-guard-test.db
+          START_TL: "10000"
+        run: |
+          python - <<'PY'
+          import main as app
+
+          app.S["balance"] = 10000 - 600 - 0.6
+          app.S["realized"] = 0.0
+          app.S["positions"] = [{
+              "market": "spot", "symbol": "TESTUSDT", "side": "LONG",
+              "entry": 100.0, "qty": 1.0, "allocation": 600.0,
+              "entry_fee": 0.6, "stop": 99.0, "target": 103.0, "score": 6
+          }]
+          app.S["trades"] = []
+          app.S["exit_guard"] = {}
+          app.signal = lambda values: ("LONG", 6)
+          app.manage_exit("TESTUSDT", 98.0, 123456)
+          assert app.S["positions"] == []
+          assert app.S["exit_guard"]["TESTUSDT"] == 123456
+
+          values = {
+              "price": 98.0, "atr": 1.0, "ema5": 2, "ema20": 1,
+              "macd": 2, "macds": 1, "rsi": 60, "adx": 25,
+              "pdi": 30, "mdi": 10, "vr": 2, "support": 90,
+              "resistance": 110
+          }
+          app.evaluate("TESTUSDT", values, 123456)
+          assert app.S["positions"] == [], app.S["positions"]
+
+          values["price"] = 100.0
+          app.evaluate("TESTUSDT", values, 123457)
+          assert len(app.S["positions"]) == 1, app.S["positions"]
+          print("Candle guard test passed: blocked same candle, allowed next candle")
+          PY
