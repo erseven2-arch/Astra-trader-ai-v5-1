@@ -129,7 +129,7 @@ jobs:
               app.symbols = [symbol]
               app.indicators = lambda sym: {"test": True}
               evaluated = []
-              app.evaluate = lambda sym, values: evaluated.append((sym, values))
+              app.evaluate = lambda sym, values, candle_id=None: evaluated.append((sym, values, candle_id))
               app.websockets.connect = lambda *args, **kwargs: FakeConnection()
 
               task = asyncio.create_task(app.stream([symbol]))
@@ -140,7 +140,7 @@ jobs:
                       await asyncio.sleep(0.01)
                   assert app.S["prices"].get("spot:" + symbol) == 101.25, app.S["prices"]
                   assert len(app.C[symbol]) == 1, app.C[symbol]
-                  assert evaluated == [(symbol, {"test": True})], evaluated
+                  assert evaluated == [(symbol, {"test": True}, None)], evaluated
                   print("WebSocket smoke test passed: price, closed candle, indicator evaluation")
               finally:
                   task.cancel()
