@@ -6,6 +6,7 @@ on:
       - astra-v5.4-performance
       - astra-v5.4-warmup-price-fix
       - astra-v5.4-websocket-smoke-tests
+      - astra-v5.4-risk-controls
   pull_request:
     branches:
       - astra-v5.4-performance
