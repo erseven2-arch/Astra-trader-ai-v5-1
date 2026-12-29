@@ -192,6 +192,11 @@ async def warm_symbol(sym,sem):
             for k in rows:
                 if int(k[6])<=now:
                     C[sym].append({"o":float(k[1]),"h":float(k[2]),"l":float(k[3]),"c":float(k[4]),"v":float(k[5])})
+            # Publish the latest completed warmup close immediately. The live
+            # WebSocket will replace it as soon as its first market event arrives.
+            if C[sym]:
+                S["prices"]["spot:"+sym]=C[sym][-1]["c"]
+                S["updated"]=time.time()
         except Exception as e:S["market_errors"]["warmup:"+sym]=str(e)[:160]
 
 async def stream(chunk):

@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - astra-v5.4-performance
+      - astra-v5.4-warmup-price-fix
+  pull_request:
+    branches:
+      - astra-v5.4-performance
   workflow_dispatch:
 
 jobs:
@@ -57,4 +61,28 @@ jobs:
           assert stats["total"]["take_profit_count"] == 1, stats
           assert stats["history_points"] >= 1, stats
           print("V5.4 smoke tests passed:", stats)
+          PY
+      - name: Warmup publishes latest spot prices
+        env:
+          ASTRA_DB_PATH: /tmp/astra-v54-warmup-test.db
+        run: |
+          python - <<'PY'
+          import asyncio
+          import time
+          import main as app
+
+          async def fake_get_json(url, params=None):
+              now_ms = int(time.time() * 1000)
+              return [[0, "100.0", "101.0", "99.0", "100.5", "12.0", now_ms - 1000]]
+
+          async def run():
+              app.get_json = fake_get_json
+              app.C["TESTUSDT"].clear()
+              app.S["prices"] = {}
+              await app.warm_symbol("TESTUSDT", asyncio.Semaphore(1))
+              assert app.S["prices"]["spot:TESTUSDT"] == 100.5, app.S["prices"]
+              assert len(app.C["TESTUSDT"]) == 1
+              print("Warmup price test passed:", app.S["prices"]["spot:TESTUSDT"])
+
+          asyncio.run(run())
           PY
