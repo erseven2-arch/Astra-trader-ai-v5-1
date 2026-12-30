@@ -346,36 +346,58 @@ async def ws_api(ws:WebSocket):
             except asyncio.TimeoutError:pass
     except WebSocketDisconnect:pass
 
-PAGE="""<!doctype html><html lang='tr'><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>ASTRA V5.4 Performance</title><style>
-body{background:#0b1220;color:#eaf0fa;font:15px Arial;margin:0;padding:16px}
-section{background:#142139;padding:14px;border-radius:12px;margin:10px 0}
-small{color:#aab8cc}table{width:100%;font-size:13px;text-align:left}
-td{padding:7px;border-bottom:1px solid #334}.warn{color:#ffc66d}</style>
-<h2>ASTRA TRADER AI V5.4 Performance</h2><small>Canlı kripto spot veri • Seçici sinyal filtresi • Yalnızca sanal işlem • Gerçek emir yok</small>
-<section>Motor: <b id='status'>Bağlanıyor</b><p>Özsermaye: <b id='equity'>10.000 TL</b> |
-Açık pozisyon: <b id='count'>0 / 10</b></p>Gerçekleşen: <b id='realized'>0 TL</b></section>
-<section><b>Piyasa taraması</b><p id='markets'>Veri bekleniyor</p><p id='errors' class='warn'></p>
-<small>En az 2 milyon USDT günlük hacimli, filtrelenmiş USDT spot pariteleri. Stablecoin, kaldıraçlı ve tokenlaştırılmış hisse benzeri semboller dışlanır. Başlangıçta geçmiş 1 dakikalık mumlar yüklenir. Futures bu sürümde kapalıdır.</small></section>
-<section><b>Analiz</b><p>EMA 5/20 • RSI 14 (52–66) • MACD • DI/ADX filtresi • Hacim • Destek/direnç • ATR stop-loss • Sinyal eşiği 6/7</p>
-<small>10.000 TL sanal sermaye • Pozisyon başına bakiye %6 • En fazla 6 yeni/açık pozisyon</small></section>
-<section><b>Performans özeti</b><p id='perf'>İstatistikler yükleniyor</p><small>Günlük: son 24 saat • Haftalık: son 7 gün • Maksimum düşüş, V5.4 kayıtları başladığından itibaren ölçülür.</small></section>\n<section><b>Açık pozisyonlar</b><div style='overflow:auto'><table><tbody id='pos'><tr><td>Henüz pozisyon yok</td></tr></tbody></table></div></section>
-<section><b>Son işlemler</b><div style='overflow:auto'><table><tbody id='trades'><tr><td>Henüz işlem yok</td></tr></tbody></table></div></section>
-<section><small>Demo sürümüdür. USDTRY değeri varsayılandır ve güncel kur garantisi değildir.
-Portföy ve işlem geçmişi DATABASE_URL ile PostgreSQL üzerinde saklanır.
-Strateji kârlılığı garanti etmez.</small></section>
+PAGE="""<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08111f">
+<title>ASTRA TRADER AI</title>
+<style>
+:root{color-scheme:dark;--bg:#08111f;--panel:#101d30;--panel2:#14243a;--line:#23364f;--muted:#8fa3bd;--text:#edf4ff;--teal:#36d6c3;--green:#45d69a;--red:#ff7185;--amber:#f5c46b}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% -10%,#123b4b 0,transparent 36%),var(--bg);color:var(--text);font:14px Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+.shell{max-width:1180px;margin:auto;padding:20px 18px 48px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0 20px}.brand{display:flex;align-items:center;gap:11px}.mark{width:39px;height:39px;border-radius:13px;background:linear-gradient(135deg,#36d6c3,#168a9c);display:grid;place-items:center;color:#061522;font-weight:900;font-size:20px;box-shadow:0 8px 30px #1cc8b333}.brand h1{font-size:18px;letter-spacing:.08em;margin:0}.brand small{display:block;color:var(--muted);font-size:11px;letter-spacing:.12em;margin-top:3px}.pill{border:1px solid #245b58;background:#0d2b31;color:var(--teal);border-radius:99px;padding:8px 12px;font-size:11px;font-weight:700;white-space:nowrap}.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin:8px 0 18px}.eyebrow{color:var(--teal);font-size:11px;letter-spacing:.16em;font-weight:800}.hero h2{font-size:clamp(23px,4vw,34px);margin:7px 0 6px;letter-spacing:-.04em}.sub{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.card,.panel{background:linear-gradient(145deg,#122139,#0e1a2c);border:1px solid var(--line);border-radius:17px}.card{padding:16px;min-height:112px}.k{color:var(--muted);font-size:11px;font-weight:650}.v{font-size:clamp(20px,3vw,27px);font-weight:750;letter-spacing:-.04em;margin:12px 0 5px;font-variant-numeric:tabular-nums}.hint{font-size:11px;color:var(--muted)}.positive{color:var(--green)}.negative{color:var(--red)}.teal{color:var(--teal)}.layout{display:grid;grid-template-columns:1.25fr .75fr;gap:12px;margin-top:12px}.panel{padding:17px;min-width:0}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}.panel h3{font-size:14px;margin:0}.tag{font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:5px 8px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#0a1727;border:1px solid #1d3048;border-radius:11px;padding:11px}.stat b{display:block;font-size:17px;margin-top:7px}.stat span{color:var(--muted);font-size:10px}.bar{height:7px;background:#1b2b40;border-radius:10px;overflow:hidden;margin:12px 0 7px}.bar i{display:block;height:100%;background:linear-gradient(90deg,#168a9c,var(--teal));width:0}.muted{color:var(--muted)}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:12px}th{text-align:left;color:var(--muted);font-weight:600;padding:10px 8px;border-bottom:1px solid var(--line)}td{padding:12px 8px;border-bottom:1px solid #1c2c42;font-variant-numeric:tabular-nums}.symbol{font-weight:750}.side{color:var(--green);font-size:10px;font-weight:800}.empty{color:var(--muted);padding:18px 8px}.signal-list{display:grid;gap:8px}.signal{display:flex;justify-content:space-between;align-items:center;padding:10px 11px;border-radius:10px;background:#0a1727;border:1px solid #1d3048}.signal b{font-size:12px}.score{color:var(--teal);font-weight:800}.footer{color:#71849e;font-size:10px;line-height:1.6;margin:15px 2px}.wide{margin-top:12px}.system{display:flex;align-items:center;gap:7px}.dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 12px #45d69a88}.warn{color:var(--amber)}@media(max-width:760px){.shell{padding:14px 12px 36px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.layout{grid-template-columns:1fr}.hero{align-items:flex-start;flex-direction:column}.card{min-height:102px;padding:13px}.panel{padding:14px}.v{font-size:22px}.brand h1{font-size:16px}}@media(min-width:761px){.shell{padding-top:26px}}
+</style>
+</head>
+<body><main class="shell">
+<header class="top"><div class="brand"><div class="mark">A</div><div><h1>ASTRA TRADER AI</h1><small>INTELLIGENT PAPER TRADING</small></div></div><div class="pill system"><i class="dot" id="dot"></i><span id="status">BAĞLANIYOR</span></div></header>
+<section class="hero"><div><div class="eyebrow">TRADING OVERVIEW / V5.5</div><h2>Kontrol merkezi</h2><div class="sub">Piyasayı izle. Sinyalleri değerlendir. Sanal performansı ölç.</div></div><div class="tag" id="updated">Veri bekleniyor</div></section>
+<section class="grid">
+<div class="card"><div class="k">TOPLAM ÖZ SERMAYE</div><div class="v" id="equity">—</div><div class="hint">Sanal portföy değeri</div></div>
+<div class="card"><div class="k">KULLANILABİLİR BAKİYE</div><div class="v" id="balance">—</div><div class="hint">Açık pozisyonlar hariç</div></div>
+<div class="card"><div class="k">GERÇEKLEŞEN K/Z</div><div class="v" id="realized">—</div><div class="hint">Kapanmış işlemler</div></div>
+<div class="card"><div class="k">AÇIK POZİSYON</div><div class="v" id="count">—</div><div class="hint" id="unrealized">Anlık açık K/Z: —</div></div>
+</section>
+<div class="layout">
+<section class="panel"><div class="panel-head"><h3>Portföy durumu</h3><span class="tag" id="mode">SPOT PAPER</span></div><div class="stats"><div class="stat"><span>Spot parite</span><b id="spot">—</b></div><div class="stat"><span>Isınan sembol</span><b id="warmup">—</b></div><div class="stat"><span>Futures</span><b id="futures">Kapalı</b></div></div><div class="bar"><i id="capacity"></i></div><div class="hint" id="capacityText">Pozisyon kapasitesi yükleniyor</div></section>
+<section class="panel"><div class="panel-head"><h3>AI sinyalleri</h3><span class="tag">SON TESPİTLER</span></div><div class="signal-list" id="signals"><div class="empty">Sinyal bekleniyor</div></div></section>
+</div>
+<section class="panel wide"><div class="panel-head"><h3>Açık pozisyonlar</h3><span class="tag" id="positionTag">0 pozisyon</span></div><div class="table-wrap"><table><thead><tr><th>PARİTE</th><th>YÖN</th><th>GİRİŞ</th><th>STOP</th><th>HEDEF</th><th>AYRILAN</th></tr></thead><tbody id="positions"><tr><td class="empty" colspan="6">Pozisyonlar yükleniyor</td></tr></tbody></table></div></section>
+<section class="panel wide"><div class="panel-head"><h3>İşlem geçmişi</h3><span class="tag">SON 15 İŞLEM</span></div><div class="table-wrap"><table><thead><tr><th>PARİTE</th><th>GİRİŞ</th><th>ÇIKIŞ</th><th>NET K/Z</th><th>SONUÇ</th></tr></thead><tbody id="trades"><tr><td class="empty" colspan="5">Henüz kapanmış işlem yok</td></tr></tbody></table></div></section>
+<section class="panel wide"><div class="panel-head"><h3>Performans özeti</h3><span class="tag">KAYITLI VERİ</span></div><div id="performance" class="muted">Performans verileri yükleniyor</div></section>
+<div class="footer">ASTRA V5.5 • Demo / paper trading only. Gerçek emir gönderilmez. Piyasa verileri ve sanal sonuçlar yatırım getirisi garantisi değildir. USD/TRY dönüşümü mevcut demo varsayımını kullanır. BIST ve ABD piyasaları bu sürümde henüz bağlı değildir.</div>
+</main>
 <script>
-const f=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:2});\nconst fp=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:8});\nconst showPerf=p=>{if(!p||p.error){perf.textContent='Performans verisi alınamadı';return}const line=(n,v)=>n+': '+f(v.net_pnl_tl)+' TL • '+v.trade_count+' işlem • '+f(v.win_rate_pct)+'% başarı • '+f(v.total_fees_tl)+' TL komisyon';perf.textContent=[line('Son 24 saat',p.daily),line('Son 7 gün',p.weekly),line('Toplam',p.total),'Ort. kazanç: '+f(p.total.average_win_tl)+' TL • Ort. kayıp: '+f(p.total.average_loss_tl)+' TL • Maks. düşüş: '+f(p.max_drawdown_pct)+'%','Stop-loss: '+p.total.stop_loss_count+' • Take-profit: '+p.total.take_profit_count].join(' | ')};
-async function update(){try{let s=await(await fetch('/api/state')).json();
-status.textContent=s.status;equity.textContent=f(s.equity)+' TL';count.textContent=s.open_count+' / '+s.max_positions;
-realized.textContent=f(s.realized)+' TL';showPerf(s.performance);markets.textContent='Spot '+s.spot_count+
-' • Futures '+s.futures_count+' • Isınan sembol: '+s.warmup.spot+' / '+s.spot_count;
-errors.textContent=Object.entries(s.market_errors||{}).map(([k,v])=>k+': '+v).join(' | ');
-pos.innerHTML=s.positions.length?s.positions.map(p=>`<tr><td>${p.symbol}</td><td>${p.side}</td><td>${fp(p.entry)}</td><td>SL ${fp(p.stop)}</td><td>TP ${fp(p.target)}</td></tr>`).join(''):'<tr><td>Henüz pozisyon yok</td></tr>';
-trades.innerHTML=s.trades.length?s.trades.slice(0,15).map(t=>`<tr><td>${t.symbol} ${t.side}</td><td>${f(t.net_tl)} TL</td><td>${t.reason}</td></tr>`).join(''):'<tr><td>Henüz işlem yok</td></tr>';
-}catch(e){status.textContent='Sunucuya ulaşılamıyor'}}update();setInterval(update,5000);
-</script></html>"""
+const money=x=>Number(x||0).toLocaleString('tr-TR',{minimumFractionDigits:2,maximumFractionDigits:2})+' TL';
+const price=x=>Number(x||0).toLocaleString('tr-TR',{maximumFractionDigits:8});
+const el=id=>document.getElementById(id);
+function render(s){
+el('status').textContent=(s.status||'unknown').toUpperCase();el('dot').style.background=s.status==='running'?'#45d69a':'#f5c46b';
+el('equity').textContent=money(s.equity);el('balance').textContent=money(s.balance);el('realized').textContent=money(s.realized);
+el('realized').className='v '+(Number(s.realized)>=0?'positive':'negative');
+el('count').textContent=(s.open_count??0)+' / '+(s.max_positions??6);el('unrealized').textContent='Anlık açık K/Z: '+money(s.unrealized);
+el('unrealized').className='hint '+(Number(s.unrealized)>=0?'positive':'negative');
+el('spot').textContent=s.spot_count??0;el('warmup').textContent=(s.warmup?.spot??0)+' / '+(s.spot_count??0);el('futures').textContent=(s.futures_count??0)===0?'Kapalı':s.futures_count;
+el('capacity').style.width=Math.min(100,100*(s.open_count||0)/(s.max_positions||6))+'%';el('capacityText').textContent='Kullanılan kapasite: '+(s.open_count||0)+' / '+(s.max_positions||6);
+el('mode').textContent=(s.mode||'paper').replaceAll('_',' ').toUpperCase();el('positionTag').textContent=(s.open_count||0)+' pozisyon';
+el('updated').textContent='Son güncelleme: '+new Date((s.updated||Date.now()/1000)*1000).toLocaleTimeString('tr-TR');
+const ps=s.positions||[];el('positions').innerHTML=ps.length?ps.map(p=>'<tr><td class="symbol">'+p.symbol+'</td><td class="side">'+p.side+'</td><td>'+price(p.entry)+'</td><td class="negative">'+price(p.stop)+'</td><td class="positive">'+price(p.target)+'</td><td>'+money(p.allocation)+'</td></tr>').join(''):'<tr><td class="empty" colspan="6">Açık pozisyon bulunmuyor</td></tr>';
+const sig=s.signals||[];el('signals').innerHTML=sig.length?sig.slice(0,5).map(x=>'<div class="signal"><b>'+x.symbol+' <span class="muted">'+x.side+'</span></b><span class="score">SKOR '+x.score+'</span></div>').join(''):'<div class="empty">Şu anda yeni sinyal yok</div>';
+const ts=s.trades||[];el('trades').innerHTML=ts.length?ts.slice(0,15).map(t=>'<tr><td class="symbol">'+t.symbol+'</td><td>'+price(t.entry)+'</td><td>'+price(t.exit)+'</td><td class="'+(Number(t.net_tl)>=0?'positive':'negative')+'">'+money(t.net_tl)+'</td><td>'+String(t.reason||'—').replaceAll('_',' ')+'</td></tr>').join(''):'<tr><td class="empty" colspan="5">Henüz kapanmış işlem yok</td></tr>';
+const p=s.performance;if(p&&!p.error){const line=(name,v)=>name+': '+money(v.net_pnl_tl)+' · '+v.trade_count+' işlem · '+Number(v.win_rate_pct||0).toLocaleString('tr-TR')+'% başarı · '+money(v.total_fees_tl)+' komisyon';el('performance').textContent=[line('24 saat',p.daily),line('7 gün',p.weekly),line('Toplam',p.total),'Maksimum düşüş: '+p.max_drawdown_pct+'%'].join('  |  ')}else{el('performance').textContent='Performans verisi henüz yok'}
+}
+async function update(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('API '+r.status);render(await r.json())}catch(e){el('status').textContent='BAĞLANTI BEKLENİYOR';el('dot').style.background='#ff7185'}}
+update();setInterval(update,5000);
+</script></body></html>"""
 
 
 
