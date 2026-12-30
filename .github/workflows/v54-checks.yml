@@ -259,7 +259,7 @@ jobs:
 
           app.S["balance"] = 9876.5
           app.S["realized"] = 12.5
-          app.S["positions"] = [{"symbol": "TESTUSDT", "qty": 1.0}]
+          app.S["positions"] = [{"symbol": "TESTUSDT", "qty": 1.0, "entry": 100.0, "allocation": 100.0}]
           app.persist()
 
           app.S["balance"] = 0
@@ -268,7 +268,7 @@ jobs:
           app.load_state()
           assert app.S["balance"] == 9876.5, app.S
           assert app.S["realized"] == 12.5, app.S
-          assert app.S["positions"] == [{"symbol": "TESTUSDT", "qty": 1.0}], app.S
+          assert app.S["positions"] == [{"symbol": "TESTUSDT", "qty": 1.0, "entry": 100.0, "allocation": 100.0}], app.S
 
           now = time.time()
           app.record_trade({
