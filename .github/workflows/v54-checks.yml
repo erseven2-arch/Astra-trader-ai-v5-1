@@ -61,6 +61,9 @@ jobs:
           assert stats["total"]["total_fees_tl"] == 2.0, stats
           assert stats["total"]["stop_loss_count"] == 1, stats
           assert stats["total"]["take_profit_count"] == 1, stats
+          assert stats["total"]["expectancy_tl"] == 7.5, stats
+          assert stats["total"]["profit_factor"] == 2.5, stats
+          assert stats["total"]["average_hold_minutes"] == 0, stats
           assert stats["history_points"] >= 1, stats
           print("V5.4 smoke tests passed:", stats)
           PY
