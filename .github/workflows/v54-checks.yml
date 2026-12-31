@@ -65,6 +65,34 @@ jobs:
           assert stats["total"]["profit_factor"] == 2.5, stats
           assert stats["total"]["average_hold_minutes"] == 0, stats
           assert stats["history_points"] >= 1, stats
+
+          # New mobile-terminal data APIs: ranked scanner, candle payload and equity history.
+          import asyncio, json
+          app.symbols = ["TESTUSDT"]
+          app.C["TESTUSDT"].clear()
+          app.C["TESTUSDT"].extend([
+              {"o": 100.0, "h": 101.0, "l": 99.0, "c": 100.5, "v": 20.0}
+              for _ in range(app.WARMUP)
+          ])
+          app.indicators = lambda sym: {
+              "price": 100.5, "rsi": 58.0, "adx": 24.0, "pdi": 28.0,
+              "mdi": 12.0, "ema5": 100.4, "ema20": 100.1, "macd": 0.2,
+              "macds": 0.1, "atr": 0.8, "vr": 1.5, "support": 99.0,
+              "resistance": 102.0
+          }
+          app.signal = lambda values: ("LONG", 6)
+          async def check_data_apis():
+              markets = await app.api_markets()
+              market_payload = json.loads(markets.body)
+              assert market_payload["count"] == 1, market_payload
+              assert market_payload["items"][0]["symbol"] == "TESTUSDT", market_payload
+              chart = await app.api_market("TESTUSDT")
+              chart_payload = json.loads(chart.body)
+              assert len(chart_payload["candles"]) == app.WARMUP, chart_payload
+              history = await app.api_performance_history()
+              history_payload = json.loads(history.body)
+              assert history_payload["count"] >= 1, history_payload
+          asyncio.run(check_data_apis())
           print("V5.4 smoke tests passed:", stats)
           PY
       - name: Warmup publishes latest spot prices

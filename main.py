@@ -345,6 +345,41 @@ async def home():return HTMLResponse(PAGE)
 async def health():return JSONResponse(snapshot())
 @app.get("/api/state")
 async def api_state():return JSONResponse(snapshot())
+
+@app.get("/api/markets")
+async def api_markets():
+    """Return warmed spot symbols with their current indicators and signal score."""
+    items=[]
+    for sym in symbols:
+        x=indicators(sym)
+        if not x:continue
+        side,score=signal(x)
+        items.append({"symbol":sym,"price":x["price"],"change_signal":side or "—",
+                      "score":score,"rsi":round(x["rsi"],2),"adx":round(x["adx"],2),
+                      "pdi":round(x["pdi"],2),"mdi":round(x["mdi"],2),
+                      "ema5":x["ema5"],"ema20":x["ema20"],"macd":x["macd"],
+                      "macds":x["macds"],"atr":x["atr"],"volume_ratio":round(x["vr"],2),
+                      "support":x["support"],"resistance":x["resistance"]})
+    items.sort(key=lambda item:(item["score"],item["volume_ratio"]),reverse=True)
+    return JSONResponse({"items":items,"count":len(items),"updated":time.time()})
+
+@app.get("/api/market/{symbol}")
+async def api_market(symbol:str):
+    sym=symbol.upper()
+    if sym not in C or len(C[sym])<WARMUP:
+        return JSONResponse({"error":"Sembol verisi hazır değil"},status_code=404)
+    rows=list(C[sym])[-120:]
+    return JSONResponse({"symbol":sym,"candles":rows,"indicators":indicators(sym),
+                         "updated":time.time()})
+
+@app.get("/api/performance/history")
+async def api_performance_history():
+    with db() as c:
+        ensure_schema(c)
+        rows=c.execute("SELECT equity,created FROM equity_snapshots ORDER BY id DESC LIMIT 500").fetchall()
+    points=[{"equity":float(row["equity"]),"created":float(row["created"])} for row in reversed(rows)]
+    return JSONResponse({"points":points,"count":len(points)})
+
 @app.websocket("/ws")
 async def ws_api(ws:WebSocket):
     await ws.accept()
