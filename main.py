@@ -143,8 +143,11 @@ def close(p,price,reason):
     net=gross-p["entry_fee"]-fee
     S["balance"]+=p["allocation"]+gross-fee; S["realized"]+=net
     S["positions"].remove(p)
+    closed_at=time.time()
     t={"market":"spot","symbol":p["symbol"],"side":"LONG","entry":p["entry"],
-       "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":time.time()}
+       "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":closed_at,
+       "entry_time":p.get("entry_time"),"duration_seconds":round(closed_at-p["entry_time"],1) if p.get("entry_time") else None,
+       "entry_score":p.get("score"),"entry_indicators":p.get("entry_indicators",{})}
     record_trade(t); persist()
 
 def manage_exit(sym,price,candle_id=None):
@@ -179,7 +182,8 @@ def evaluate(sym,x,candle_id=None):
     S["balance"]-=allocation+fee
     S["positions"].append({"market":"spot","symbol":sym,"side":"LONG","entry":price,
         "qty":qty,"allocation":allocation,"entry_fee":fee,"stop":price*(1-pct),
-        "target":price*(1+pct*1.8),"score":score})
+        "target":price*(1+pct*1.8),"score":score,"entry_time":time.time(),
+        "entry_indicators":{k:round(float(x[k]),8) for k in ("rsi","adx","pdi","mdi","atr","vr","ema5","ema20","macd","macds") if k in x}})
     S["signals"].insert(0,{"symbol":sym,"side":side,"score":score,"created":time.time()})
     S["signals"]=S["signals"][:30]; persist()
 
@@ -278,14 +282,19 @@ def performance_stats():
     def summary(items):
         wins=[float(t.get("net_tl",0)) for t in items if float(t.get("net_tl",0))>0]
         losses=[float(t.get("net_tl",0)) for t in items if float(t.get("net_tl",0))<0]
-        return {"net_pnl_tl":round(sum(float(t.get("net_tl",0)) for t in items),2),
+        gross_wins=sum(wins); gross_losses=abs(sum(losses))
+        net=sum(float(t.get("net_tl",0)) for t in items)
+        return {"net_pnl_tl":round(net,2),
                 "trade_count":len(items),
                 "win_rate_pct":round(100*len(wins)/len(items),2) if items else 0,
                 "average_win_tl":round(sum(wins)/len(wins),2) if wins else 0,
                 "average_loss_tl":round(sum(losses)/len(losses),2) if losses else 0,
+                "expectancy_tl":round(net/len(items),2) if items else 0,
+                "profit_factor":round(gross_wins/gross_losses,3) if gross_losses else (None if not gross_wins else "infinite"),
                 "total_fees_tl":round(sum(float(t.get("fees_tl",0)) for t in items),2),
                 "stop_loss_count":sum(t.get("reason")=="STOP_LOSS" for t in items),
-                "take_profit_count":sum(t.get("reason")=="TAKE_PROFIT" for t in items)}
+                "take_profit_count":sum(t.get("reason")=="TAKE_PROFIT" for t in items),
+                "average_hold_minutes":round(sum(float(t.get("duration_seconds") or 0) for t in items)/len(items)/60,1) if items else 0}
     equity=[float(p["equity"]) for p in points] or [START_TL]
     peak=equity[0]
     drawdown=0.0
