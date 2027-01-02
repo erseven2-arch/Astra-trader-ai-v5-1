@@ -55,4 +55,4 @@ def summary():
       "resolved_win_rate_pct":round(100*len(wins)/len(resolved),2) if resolved else 0,
       "resolved_net_pnl_tl":round(net,2),
       "resolved_profit_factor":round(gw/gl,3) if gl else (None if not gw else "infinite"),
-      "note":"Actual paper-trade outcomes matched to latest unresolved assessment for each symbol; observational only."}
+      "note":"Actual paper-trade outcomes matched by exact assessment ID when available (legacy fallback: latest unresolved assessment for the symbol); observational only."}
