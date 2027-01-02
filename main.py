@@ -8,6 +8,7 @@ import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from agents import agent_team
+import agent_evaluation
 
 # ASTRA V5.4: performance analytics + public Binance Spot data + paper trading only.
 # No API keys, authenticated endpoints, or real orders.
@@ -149,7 +150,12 @@ def close(p,price,reason):
        "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":closed_at,
        "entry_time":p.get("entry_time"),"duration_seconds":round(closed_at-p["entry_time"],1) if p.get("entry_time") else None,
        "entry_score":p.get("score"),"entry_indicators":p.get("entry_indicators",{})}
-    record_trade(t); persist()
+    record_trade(t)
+    try:
+        agent_evaluation.resolve(p['symbol'], net, reason)
+    except Exception as e:
+        S['market_errors']['agent_outcome'] = str(e)[:180]
+    persist()
 
 def manage_exit(sym,price,candle_id=None):
     """Close a triggered paper position once and report whether an exit occurred."""
@@ -193,6 +199,7 @@ def evaluate(sym,x,candle_id=None):
             "agents": shadow["agents"],
         })
         S["agent_assessments"] = S["agent_assessments"][:100]
+        agent_evaluation.record(sym, shadow['decision'], score)
     except Exception as e:
         S["market_errors"]["agent_shadow"] = str(e)[:180]
 
@@ -433,6 +440,15 @@ async def api_agents_assess(symbol: str):
     report["market_signal"] = side
     report["score"] = score
     return JSONResponse(report)
+
+
+@app.get("/api/agents/performance")
+async def api_agents_performance():
+    """Compare shadow-agent decisions with completed paper-trade outcomes."""
+    try:
+        return JSONResponse({"mode":"advisory_only","real_orders_enabled":False,"comparison":agent_evaluation.summary()})
+    except Exception as e:
+        return JSONResponse({"error":str(e)[:180],"mode":"advisory_only","real_orders_enabled":False},status_code=503)
 
 
 @app.get("/api/agents/recent")
