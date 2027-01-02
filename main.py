@@ -182,8 +182,14 @@ def evaluate(sym,x,candle_id=None):
     side,score=signal(x)
     if not eligible_symbol(sym) or not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
 
-    # Shadow evaluation: agents observe every real engine candidate, but cannot
-    # veto, create, close, or modify a paper position in this validation phase.
+    # Check whether the engine can actually open a paper position before
+    # persisting a shadow assessment. This prevents orphaned pending records
+    # when the remaining balance is below the minimum allocation.
+    allocation=min(S["balance"]/(1+FEE),S["balance"]*ALLOC)
+    if allocation<100:return
+
+    # Shadow evaluation: agents observe every executable engine candidate, but
+    # cannot veto, create, close, or modify a paper position in this phase.
     assessment_id = None
     try:
         stats = performance_stats()
@@ -203,9 +209,6 @@ def evaluate(sym,x,candle_id=None):
         assessment_id = agent_evaluation.record(sym, shadow['decision'], score)
     except Exception as e:
         S["market_errors"]["agent_shadow"] = str(e)[:180]
-
-    allocation=min(S["balance"]/(1+FEE),S["balance"]*ALLOC)
-    if allocation<100:return
     qty=allocation/(USDTRY*price)
     pct=min(.03,max(.01,1.5*x["atr"]/price))
     fee=allocation*FEE
