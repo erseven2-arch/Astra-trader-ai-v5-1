@@ -7,6 +7,8 @@ import aiohttp
 import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
+from agents import agent_team
+import agent_evaluation
 
 # ASTRA V5.4: performance analytics + public Binance Spot data + paper trading only.
 # No API keys, authenticated endpoints, or real orders.
@@ -27,7 +29,7 @@ WS = "wss://data-stream.binance.vision/stream"
 S = {"status":"starting","balance":START_TL,"realized":0.0,"prices":{},
      "positions":[],"trades":[],"signals":[],"spot_count":0,"futures_count":0,
      "market_errors":{},"warmup":{"spot":0,"futures":0},"max_positions":MAX_POS,
-     "updated":time.time(),"note":"Paper trading only. No real orders.",
+     "updated":time.time(),"note":"Paper trading only. No real orders.","agent_assessments":[],
      "mode":"crypto_spot_paper","exit_guard":{}}
 C = defaultdict(lambda: deque(maxlen=180))
 symbols, session, tasks = [], None, []
@@ -148,7 +150,12 @@ def close(p,price,reason):
        "exit":price,"gross_tl":round(gross,2),"entry_fee_tl":round(p["entry_fee"],4),"exit_fee_tl":round(fee,4),"fees_tl":round(p["entry_fee"]+fee,4),"net_tl":round(net,2),"reason":reason,"created":closed_at,
        "entry_time":p.get("entry_time"),"duration_seconds":round(closed_at-p["entry_time"],1) if p.get("entry_time") else None,
        "entry_score":p.get("score"),"entry_indicators":p.get("entry_indicators",{})}
-    record_trade(t); persist()
+    record_trade(t)
+    try:
+        agent_evaluation.resolve(p['symbol'], net, reason, p.get('agent_assessment_id'))
+    except Exception as e:
+        S['market_errors']['agent_outcome'] = str(e)[:180]
+    persist()
 
 def manage_exit(sym,price,candle_id=None):
     """Close a triggered paper position once and report whether an exit occurred."""
@@ -174,8 +181,34 @@ def evaluate(sym,x,candle_id=None):
         return
     side,score=signal(x)
     if not eligible_symbol(sym) or not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
+
+    # Check whether the engine can actually open a paper position before
+    # persisting a shadow assessment. This prevents orphaned pending records
+    # when the remaining balance is below the minimum allocation.
     allocation=min(S["balance"]/(1+FEE),S["balance"]*ALLOC)
     if allocation<100:return
+
+    # Shadow evaluation: agents observe every executable engine candidate, but
+    # cannot veto, create, close, or modify a paper position in this phase.
+    assessment_id = None
+    try:
+        stats = performance_stats()
+        shadow = agent_team.assess(
+            symbol=sym, values=x, score=score, balance=float(S["balance"]),
+            positions=list(S["positions"]), max_positions=MAX_POS,
+            daily_net_pnl=float(stats.get("daily", {}).get("net_pnl_tl", 0)),
+            start_capital=START_TL, performance=stats,
+        )
+        S["agent_assessments"].insert(0, {
+            "symbol": sym, "created": time.time(),
+            "engine_signal": side, "engine_score": score,
+            "agent_decision": shadow["decision"],
+            "agents": shadow["agents"],
+        })
+        S["agent_assessments"] = S["agent_assessments"][:100]
+        assessment_id = agent_evaluation.record(sym, shadow['decision'], score)
+    except Exception as e:
+        S["market_errors"]["agent_shadow"] = str(e)[:180]
     qty=allocation/(USDTRY*price)
     pct=min(.03,max(.01,1.5*x["atr"]/price))
     fee=allocation*FEE
@@ -183,7 +216,8 @@ def evaluate(sym,x,candle_id=None):
     S["positions"].append({"market":"spot","symbol":sym,"side":"LONG","entry":price,
         "qty":qty,"allocation":allocation,"entry_fee":fee,"stop":price*(1-pct),
         "target":price*(1+pct*1.8),"score":score,"entry_time":time.time(),
-        "entry_indicators":{k:round(float(x[k]),8) for k in ("rsi","adx","pdi","mdi","atr","vr","ema5","ema20","macd","macds") if k in x}})
+        "entry_indicators":{k:round(float(x[k]),8) for k in ("rsi","adx","pdi","mdi","atr","vr","ema5","ema20","macd","macds") if k in x},
+        "agent_assessment_id":assessment_id})
     S["signals"].insert(0,{"symbol":sym,"side":side,"score":score,"created":time.time()})
     S["signals"]=S["signals"][:30]; persist()
 
@@ -371,6 +405,67 @@ async def api_market(symbol:str):
     rows=list(C[sym])[-120:]
     return JSONResponse({"symbol":sym,"candles":rows,"indicators":indicators(sym),
                          "updated":time.time()})
+
+@app.get("/api/agents/status")
+async def api_agents_status():
+    """Describe the V5.7 specialist agents and their safety mode."""
+    stats = performance_stats()
+    learning = agent_team.performance.evaluate(stats)
+    return JSONResponse({
+        "version": "5.7-shadow",
+        "mode": "advisory_only",
+        "real_orders_enabled": False,
+        "agent_count": 5,
+        "agents": [
+            {"name": "market_scanner", "role": "Ranks eligible spot markets and identifies candidates."},
+            {"name": "technical_analyst", "role": "Checks trend, momentum, RSI, directional strength and volume."},
+            {"name": "risk_manager", "role": "Checks capacity, duplicate exposure, balance and daily loss limit."},
+            {"name": "trade_supervisor", "role": "Combines specialist decisions; advisory only, no order execution."},
+            agent_team.serialize(learning),
+        ],
+        "performance": stats.get("total", {}),
+    })
+
+
+@app.get("/api/agents/assess/{symbol}")
+async def api_agents_assess(symbol: str):
+    """Run the specialist agents for one warmed symbol without placing an order."""
+    sym = symbol.upper()
+    values = indicators(sym)
+    if not values:
+        return JSONResponse({"error": "Sembol verisi hazır değil"}, status_code=404)
+    side, score = signal(values)
+    stats = performance_stats()
+    report = agent_team.assess(
+        symbol=sym, values=values, score=score, balance=float(S["balance"]),
+        positions=list(S["positions"]), max_positions=MAX_POS,
+        daily_net_pnl=float(stats.get("daily", {}).get("net_pnl_tl", 0)),
+        start_capital=START_TL, performance=stats,
+    )
+    report["market_signal"] = side
+    report["score"] = score
+    return JSONResponse(report)
+
+
+@app.get("/api/agents/performance")
+async def api_agents_performance():
+    """Compare shadow-agent decisions with completed paper-trade outcomes."""
+    try:
+        return JSONResponse({"mode":"advisory_only","real_orders_enabled":False,"comparison":agent_evaluation.summary()})
+    except Exception as e:
+        return JSONResponse({"error":str(e)[:180],"mode":"advisory_only","real_orders_enabled":False},status_code=503)
+
+
+@app.get("/api/agents/recent")
+async def api_agents_recent():
+    """Return recent shadow assessments made during normal market scanning."""
+    return JSONResponse({
+        "mode": "advisory_only",
+        "real_orders_enabled": False,
+        "count": len(S.get("agent_assessments", [])),
+        "items": S.get("agent_assessments", []),
+    })
+
 
 @app.get("/api/performance/history")
 async def api_performance_history():
