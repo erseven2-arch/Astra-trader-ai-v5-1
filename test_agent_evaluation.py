@@ -36,6 +36,22 @@ class ShadowOutcomeTests(unittest.TestCase):
         self.assertEqual(result["agent_not_approved_count"],1)
         self.assertEqual(result["resolved_net_pnl_tl"],3.0)
 
+
+    def test_summary_separates_approved_and_not_approved_cohorts(self):
+        approved = agent_evaluation.record("BTCUSDT", "paper_candidate", 7)
+        rejected = agent_evaluation.record("ETHUSDT", "no_trade", 6)
+        agent_evaluation.resolve("BTCUSDT", 10.0, "TAKE_PROFIT", approved)
+        agent_evaluation.resolve("ETHUSDT", -4.0, "STOP_LOSS", rejected)
+
+        result = agent_evaluation.summary()
+        self.assertEqual(result["overall"]["resolved_count"], 2)
+        self.assertEqual(result["overall"]["net_pnl_tl"], 6.0)
+        self.assertEqual(result["approved_cohort"]["resolved_count"], 1)
+        self.assertEqual(result["approved_cohort"]["win_rate_pct"], 100.0)
+        self.assertEqual(result["not_approved_cohort"]["resolved_count"], 1)
+        self.assertEqual(result["not_approved_cohort"]["win_rate_pct"], 0.0)
+        self.assertEqual(result["not_approved_cohort"]["net_pnl_tl"], -4.0)
+
     def test_unmatched_outcome_does_not_create_assessment(self):
         agent_evaluation.resolve("ETHUSDT",-3,"STOP_LOSS")
         result=agent_evaluation.summary()
