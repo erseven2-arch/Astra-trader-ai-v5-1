@@ -19,15 +19,26 @@ def ensure(c):
     else:
         c.execute("CREATE TABLE IF NOT EXISTS agent_shadow (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, assessed_at REAL NOT NULL, decision TEXT NOT NULL, engine_score INTEGER NOT NULL, outcome TEXT, net_tl REAL, resolved_at REAL)")
 def record(symbol,decision,score):
+    """Persist one shadow assessment and return its stable row ID."""
     with db() as c:
         ensure(c)
-        c.execute("INSERT INTO agent_shadow(symbol,assessed_at,decision,engine_score) VALUES(?,?,?,?)",(symbol,time.time(),decision,int(score)))
-def resolve(symbol,net_tl,reason):
+        row=c.execute(
+            "INSERT INTO agent_shadow(symbol,assessed_at,decision,engine_score) VALUES(?,?,?,?) RETURNING id",
+            (symbol,time.time(),decision,int(score)),
+        ).fetchone()
+        return int(row["id"])
+def resolve(symbol,net_tl,reason,assessment_id=None):
+    """Resolve the exact assessment attached to a paper position when available."""
     outcome="win" if float(net_tl)>0 else ("loss" if float(net_tl)<0 else "breakeven")
     with db() as c:
         ensure(c)
-        row=c.execute("SELECT id FROM agent_shadow WHERE symbol=? AND outcome IS NULL ORDER BY id DESC LIMIT 1",(symbol,)).fetchone()
-        if row: c.execute("UPDATE agent_shadow SET outcome=?,net_tl=?,resolved_at=? WHERE id=?",(outcome,float(net_tl),time.time(),row["id"]))
+        if assessment_id is not None:
+            row=c.execute("SELECT id FROM agent_shadow WHERE id=? AND symbol=? AND outcome IS NULL",(int(assessment_id),symbol)).fetchone()
+        else:
+            # Backward-compatible fallback for positions created before ID linkage.
+            row=c.execute("SELECT id FROM agent_shadow WHERE symbol=? AND outcome IS NULL ORDER BY id DESC LIMIT 1",(symbol,)).fetchone()
+        if row:
+            c.execute("UPDATE agent_shadow SET outcome=?,net_tl=?,resolved_at=? WHERE id=?",(outcome,float(net_tl),time.time(),row["id"]))
 def summary():
     with db() as c:
         ensure(c)
