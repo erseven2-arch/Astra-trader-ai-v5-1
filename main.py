@@ -7,6 +7,7 @@ import aiohttp
 import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
+from agents import agent_team
 
 # ASTRA V5.4: performance analytics + public Binance Spot data + paper trading only.
 # No API keys, authenticated endpoints, or real orders.
@@ -371,6 +372,47 @@ async def api_market(symbol:str):
     rows=list(C[sym])[-120:]
     return JSONResponse({"symbol":sym,"candles":rows,"indicators":indicators(sym),
                          "updated":time.time()})
+
+@app.get("/api/agents/status")
+async def api_agents_status():
+    """Describe the V5.7 specialist agents and their safety mode."""
+    stats = performance_stats()
+    learning = agent_team.performance.evaluate(stats)
+    return JSONResponse({
+        "version": "5.7-shadow",
+        "mode": "advisory_only",
+        "real_orders_enabled": False,
+        "agent_count": 5,
+        "agents": [
+            {"name": "market_scanner", "role": "Ranks eligible spot markets and identifies candidates."},
+            {"name": "technical_analyst", "role": "Checks trend, momentum, RSI, directional strength and volume."},
+            {"name": "risk_manager", "role": "Checks capacity, duplicate exposure, balance and daily loss limit."},
+            {"name": "trade_supervisor", "role": "Combines specialist decisions; advisory only, no order execution."},
+            agent_team.serialize(learning),
+        ],
+        "performance": stats.get("total", {}),
+    })
+
+
+@app.get("/api/agents/assess/{symbol}")
+async def api_agents_assess(symbol: str):
+    """Run the specialist agents for one warmed symbol without placing an order."""
+    sym = symbol.upper()
+    values = indicators(sym)
+    if not values:
+        return JSONResponse({"error": "Sembol verisi hazır değil"}, status_code=404)
+    side, score = signal(values)
+    stats = performance_stats()
+    report = agent_team.assess(
+        symbol=sym, values=values, score=score, balance=float(S["balance"]),
+        positions=list(S["positions"]), max_positions=MAX_POS,
+        daily_net_pnl=float(stats.get("daily", {}).get("net_pnl_tl", 0)),
+        start_capital=START_TL, performance=stats,
+    )
+    report["market_signal"] = side
+    report["score"] = score
+    return JSONResponse(report)
+
 
 @app.get("/api/performance/history")
 async def api_performance_history():
