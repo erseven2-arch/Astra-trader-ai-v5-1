@@ -28,7 +28,7 @@ WS = "wss://data-stream.binance.vision/stream"
 S = {"status":"starting","balance":START_TL,"realized":0.0,"prices":{},
      "positions":[],"trades":[],"signals":[],"spot_count":0,"futures_count":0,
      "market_errors":{},"warmup":{"spot":0,"futures":0},"max_positions":MAX_POS,
-     "updated":time.time(),"note":"Paper trading only. No real orders.",
+     "updated":time.time(),"note":"Paper trading only. No real orders.","agent_assessments":[],
      "mode":"crypto_spot_paper","exit_guard":{}}
 C = defaultdict(lambda: deque(maxlen=180))
 symbols, session, tasks = [], None, []
@@ -175,6 +175,27 @@ def evaluate(sym,x,candle_id=None):
         return
     side,score=signal(x)
     if not eligible_symbol(sym) or not side or len(S["positions"])>=MAX_POS or any(p["symbol"]==sym for p in S["positions"]):return
+
+    # Shadow evaluation: agents observe every real engine candidate, but cannot
+    # veto, create, close, or modify a paper position in this validation phase.
+    try:
+        stats = performance_stats()
+        shadow = agent_team.assess(
+            symbol=sym, values=x, score=score, balance=float(S["balance"]),
+            positions=list(S["positions"]), max_positions=MAX_POS,
+            daily_net_pnl=float(stats.get("daily", {}).get("net_pnl_tl", 0)),
+            start_capital=START_TL, performance=stats,
+        )
+        S["agent_assessments"].insert(0, {
+            "symbol": sym, "created": time.time(),
+            "engine_signal": side, "engine_score": score,
+            "agent_decision": shadow["decision"],
+            "agents": shadow["agents"],
+        })
+        S["agent_assessments"] = S["agent_assessments"][:100]
+    except Exception as e:
+        S["market_errors"]["agent_shadow"] = str(e)[:180]
+
     allocation=min(S["balance"]/(1+FEE),S["balance"]*ALLOC)
     if allocation<100:return
     qty=allocation/(USDTRY*price)
@@ -412,6 +433,17 @@ async def api_agents_assess(symbol: str):
     report["market_signal"] = side
     report["score"] = score
     return JSONResponse(report)
+
+
+@app.get("/api/agents/recent")
+async def api_agents_recent():
+    """Return recent shadow assessments made during normal market scanning."""
+    return JSONResponse({
+        "mode": "advisory_only",
+        "real_orders_enabled": False,
+        "count": len(S.get("agent_assessments", [])),
+        "items": S.get("agent_assessments", []),
+    })
 
 
 @app.get("/api/performance/history")
