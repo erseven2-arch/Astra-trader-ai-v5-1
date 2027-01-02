@@ -27,6 +27,8 @@ jobs:
         run: python -m py_compile main.py
       - name: V5.7 specialist agent tests
         run: python -m unittest -v test_agents.py
+      - name: V5.7 shadow outcome tests
+        run: python -m unittest -v test_agent_evaluation.py
       - name: Database and performance smoke test
         env:
           ASTRA_DB_PATH: /tmp/astra-v54-test.db
