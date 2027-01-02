@@ -152,7 +152,7 @@ def close(p,price,reason):
        "entry_score":p.get("score"),"entry_indicators":p.get("entry_indicators",{})}
     record_trade(t)
     try:
-        agent_evaluation.resolve(p['symbol'], net, reason)
+        agent_evaluation.resolve(p['symbol'], net, reason, p.get('agent_assessment_id'))
     except Exception as e:
         S['market_errors']['agent_outcome'] = str(e)[:180]
     persist()
@@ -184,6 +184,7 @@ def evaluate(sym,x,candle_id=None):
 
     # Shadow evaluation: agents observe every real engine candidate, but cannot
     # veto, create, close, or modify a paper position in this validation phase.
+    assessment_id = None
     try:
         stats = performance_stats()
         shadow = agent_team.assess(
@@ -199,7 +200,7 @@ def evaluate(sym,x,candle_id=None):
             "agents": shadow["agents"],
         })
         S["agent_assessments"] = S["agent_assessments"][:100]
-        agent_evaluation.record(sym, shadow['decision'], score)
+        assessment_id = agent_evaluation.record(sym, shadow['decision'], score)
     except Exception as e:
         S["market_errors"]["agent_shadow"] = str(e)[:180]
 
@@ -212,7 +213,8 @@ def evaluate(sym,x,candle_id=None):
     S["positions"].append({"market":"spot","symbol":sym,"side":"LONG","entry":price,
         "qty":qty,"allocation":allocation,"entry_fee":fee,"stop":price*(1-pct),
         "target":price*(1+pct*1.8),"score":score,"entry_time":time.time(),
-        "entry_indicators":{k:round(float(x[k]),8) for k in ("rsi","adx","pdi","mdi","atr","vr","ema5","ema20","macd","macds") if k in x}})
+        "entry_indicators":{k:round(float(x[k]),8) for k in ("rsi","adx","pdi","mdi","atr","vr","ema5","ema20","macd","macds") if k in x},
+        "agent_assessment_id":assessment_id})
     S["signals"].insert(0,{"symbol":sym,"side":side,"score":score,"created":time.time()})
     S["signals"]=S["signals"][:30]; persist()
 
